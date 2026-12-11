@@ -14,8 +14,36 @@
   const plural = (n, um, varios) => `${inteiro.format(n)} ${n === 1 ? um : varios}`;
   const dataBR = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
 
+  // Saídas: a loja do banco é a origem (NF emitida). Entradas: a loja do banco é o destino (nota recebida).
+  const MODOS = {
+    saidas: {
+      api: "api/transferencias", lojaEh: "origem",
+      textos: {
+        loja: "Loja emissora", total: "Total transferido", notas: "Notas emitidas", filiais: "Filiais de destino",
+        produtos: "Produtos transferidos", tituloNotas: "Notas emitidas", colData: "Emissão",
+        notasPor: "emitidas por", filialChip: "Destino",
+        colunas: ["Loja emissora", "Grupo de produto", "Filial de destino"],
+        ajuda: "Loja emissora → grupo de produto → filial de destino. Clique numa loja, grupo ou filial para filtrar.",
+        rodape: "NF-e autorizadas com CFOP 5.152, 5.409, 5.552 e 5.557, pela data de emissão. Com um grupo escolhido, os valores mostram só os itens desse grupo.",
+      },
+    },
+    entradas: {
+      api: "api/entradas", lojaEh: "destino",
+      textos: {
+        loja: "Loja recebedora", total: "Total recebido", notas: "Notas recebidas", filiais: "Filiais de origem",
+        produtos: "Produtos recebidos", tituloNotas: "Notas recebidas", colData: "Entrada",
+        notasPor: "recebidas por", filialChip: "Origem",
+        colunas: ["Filial de origem", "Grupo de produto", "Loja recebedora"],
+        ajuda: "Filial de origem → grupo de produto → loja recebedora. Clique numa filial, grupo ou loja para filtrar.",
+        rodape: "Notas lançadas na entrada de cada loja cuja NF-e foi emitida por um CNPJ da empresa, pela data de entrada. Com um grupo escolhido, os valores mostram só os itens desse grupo.",
+      },
+    },
+  };
+
   const estado = {
+    aba: "saidas",
     dados: null,
+    cache: {}, // aba -> { chave: "ano-mes", json } (troca de aba sem nova busca)
     filial: "",
     ordem: { produtos: { campo: "valor", asc: false }, notas: { campo: "data", asc: false } },
     req: null,
@@ -37,12 +65,14 @@
     $("f-ano").innerHTML = anos.join("");
     $("f-mes").value = mes;
     $("f-ano").value = ano;
+    estado.aba = MODOS[url.get("aba")] ? url.get("aba") : "saidas";
     estado.lojaInicial = url.get("loja") || "";
     estado.grupoInicial = url.get("grupo") || "";
   }
 
   function lembrarNaUrl() {
     const p = new URLSearchParams({ ano: $("f-ano").value, mes: $("f-mes").value });
+    if (estado.aba !== "saidas") p.set("aba", estado.aba);
     if ($("f-loja").value) p.set("loja", $("f-loja").value);
     if ($("f-grupo").value) p.set("grupo", $("f-grupo").value);
     history.replaceState(null, "", "?" + p);
@@ -70,15 +100,25 @@
       return;
     }
 
+    const aba = estado.aba, chave = `${ano}-${mes}`;
+    const guardado = estado.cache[aba];
+    if (!atualizar && guardado && guardado.chave === chave) {
+      estado.dados = guardado.json;
+      avisarErrosLojas(guardado.json);
+      desenhar();
+      return;
+    }
+
     if (estado.req) estado.req.abort();
     const req = (estado.req = new AbortController());
     carregando(true);
     try {
-      const resp = await fetch(`api/transferencias?ano=${ano}&mes=${mes}${atualizar ? "&atualizar=1" : ""}`, { signal: req.signal });
+      const resp = await fetch(`${MODOS[aba].api}?ano=${ano}&mes=${mes}${atualizar ? "&atualizar=1" : ""}`, { signal: req.signal });
       const json = await resp.json();
       if (!resp.ok) throw new Error(json.erro || "Falha ao buscar os dados.");
       estado.dados = json;
-      avisar(json.lojas.filter((l) => l.erro).map((l) => `${l.nome}: ${l.erro}. As transferências dessa loja ficaram de fora.`));
+      estado.cache[aba] = { chave, json };
+      avisarErrosLojas(json);
     } catch (e) {
       if (e.name === "AbortError") return;
       estado.dados = { lojas: [] };
@@ -94,6 +134,10 @@
     $("atualizar").classList.toggle("girando", sim);
     $("sankey").classList.toggle("carregando", sim);
     if (sim && !estado.dados) $("sankey").innerHTML = `<div class="vazio">Carregando…</div>`;
+  }
+
+  function avisarErrosLojas(json) {
+    avisar(json.lojas.filter((l) => l.erro).map((l) => `${l.nome}: ${l.erro}. As transferências dessa loja ficaram de fora.`));
   }
 
   function avisar(msgs) {
@@ -113,39 +157,50 @@
     atualizarGrupos([...grupos].sort((a, b) => a.localeCompare(b, "pt-BR")));
     const grupo = $("f-grupo").value;
 
+    const lojaEhOrigem = MODOS[estado.aba].lojaEh === "origem";
     let notas = [], itens = [];
     for (const l of lojas) {
       const porNota = new Map();
       for (const i of l.itens) {
         if (grupo && i.grupo !== grupo) continue;
         const chave = `${l.loja}:${i.nota}`;
-        itens.push({ ...i, nota: chave, origem: l.nome });
+        itens.push({ ...i, nota: chave });
         porNota.set(chave, (porNota.get(chave) || 0) + i.valor);
       }
       for (const n of l.notas) {
         const chave = `${l.loja}:${n.id}`;
         if (grupo && !porNota.has(chave)) continue;
-        notas.push({ ...n, chave, origem: l.nome, valor: grupo ? round2(porNota.get(chave)) : n.valor });
+        // "parceira" é a outra ponta: o destino nas saídas, a origem nas entradas
+        const origem = lojaEhOrigem ? l.nome : n.origem, destino = lojaEhOrigem ? n.destino : l.nome;
+        notas.push({ ...n, chave, origem, destino, parceira: lojaEhOrigem ? destino : origem,
+          valor: grupo ? round2(porNota.get(chave)) : n.valor });
       }
     }
 
     // Sankey e contagem por filial: todas as filiais (o filtro de filial só destaca)
-    const destinoDa = new Map(notas.map((n) => [n.chave, n.destino]));
-    const fluxo = itens.map((i) => ({ origem: i.origem, grupo: i.grupo, destino: destinoDa.get(i.nota), valor: i.valor }));
-    const notasPorOrigem = new Map();
-    notas.forEach((n) => notasPorOrigem.set(n.origem, (notasPorOrigem.get(n.origem) || 0) + 1));
+    const notaDa = new Map(notas.map((n) => [n.chave, n]));
+    const fluxo = itens.map((i) => {
+      const n = notaDa.get(i.nota);
+      return { origem: n.origem, grupo: i.grupo, destino: n.destino, valor: i.valor };
+    });
+    // notas por nó das pontas do Sankey (coluna 0 = origem, coluna 2 = destino)
+    const notasPorNo = [new Map(), null, new Map()];
+    notas.forEach((n) => {
+      notasPorNo[0].set(n.origem, (notasPorNo[0].get(n.origem) || 0) + 1);
+      notasPorNo[2].set(n.destino, (notasPorNo[2].get(n.destino) || 0) + 1);
+    });
     const filiais = new Map();
     for (const n of notas) {
-      const f = filiais.get(n.destino) || { nome: n.destino, valor: 0, notas: 0, origens: new Set() };
-      f.valor += n.valor; f.notas++; f.origens.add(n.origem);
-      filiais.set(n.destino, f);
+      const f = filiais.get(n.parceira) || { nome: n.parceira, valor: 0, notas: 0 };
+      f.valor += n.valor; f.notas++;
+      filiais.set(n.parceira, f);
     }
     const listaFiliais = [...filiais.values()].sort((a, b) => b.valor - a.valor);
     if (estado.filial && !filiais.has(estado.filial)) estado.filial = "";
 
     // tabelas e indicadores seguem também o filtro de filial
     if (estado.filial) {
-      notas = notas.filter((n) => n.destino === estado.filial);
+      notas = notas.filter((n) => n.parceira === estado.filial);
       const chaves = new Set(notas.map((n) => n.chave));
       itens = itens.filter((i) => chaves.has(i.nota));
     }
@@ -159,8 +214,8 @@
       produtos.set(k, p);
     }
 
-    return { notas, produtos: [...produtos.values()], filiais: listaFiliais, fluxo, notasPorOrigem,
-      lojasComNota: new Set(notas.map((n) => n.origem)) };
+    return { notas, produtos: [...produtos.values()], filiais: listaFiliais, fluxo, notasPorNo,
+      lojasComNota: new Set(notas.map((n) => (lojaEhOrigem ? n.origem : n.destino))) };
   }
 
   const round2 = (v) => Math.round(v * 100) / 100;
@@ -179,6 +234,7 @@
   function desenhar() {
     const v = (estado.visao = calcular());
     lembrarNaUrl();
+    desenharTextos();
     desenharKpis(v);
     desenharSankey(v);
     desenharChip();
@@ -186,12 +242,27 @@
     desenharNotas(v.notas);
   }
 
+  function desenharTextos() {
+    const t = MODOS[estado.aba].textos;
+    document.querySelectorAll(".aba").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.aba === estado.aba)));
+    $("l-loja").textContent = t.loja;
+    $("kl-total").textContent = t.total;
+    $("kl-notas").textContent = t.notas;
+    $("kl-filiais").textContent = t.filiais;
+    $("kl-produtos").textContent = t.produtos;
+    $("sankey-ajuda").textContent = t.ajuda;
+    $("prod-titulo").textContent = t.produtos;
+    $("nf-titulo").textContent = t.tituloNotas;
+    $("nf-col-data").textContent = t.colData;
+    $("rodape").textContent = t.rodape;
+  }
+
   function desenharKpis(v) {
     const total = v.notas.reduce((s, n) => s + n.valor, 0);
     $("k-total").textContent = moeda.format(total);
     $("k-total-sub").textContent = v.notas.length ? `média de ${moeda.format(total / v.notas.length)} por nota` : "nenhuma transferência";
     $("k-notas").textContent = inteiro.format(v.notas.length);
-    $("k-notas-sub").textContent = v.lojasComNota.size ? `emitidas por ${plural(v.lojasComNota.size, "loja", "lojas")}` : " ";
+    $("k-notas-sub").textContent = v.lojasComNota.size ? `${MODOS[estado.aba].textos.notasPor} ${plural(v.lojasComNota.size, "loja", "lojas")}` : " ";
     const destinos = estado.filial ? 1 : v.filiais.length;
     $("k-filiais").textContent = inteiro.format(destinos);
     $("k-filiais-sub").textContent = estado.filial ? estado.filial : v.filiais[0] ? `maior: ${v.filiais[0].nome}` : " ";
@@ -309,8 +380,7 @@
       const ultima = n.coluna === 2;
       const tx = ultima ? n.x + NO + 10 : n.x + NO + 8;
       const cy = n.y + n.h / 2;
-      const sub = n.coluna === 0 ? ` · ${plural(v.notasPorOrigem.get(n.nome) || 0, "nota", "notas")}`
-        : n.coluna === 2 ? ` · ${plural(v.filiais.find((f) => f.nome === n.nome)?.notas || 0, "nota", "notas")}` : "";
+      const sub = n.coluna !== 1 ? ` · ${plural(v.notasPorNo[n.coluna].get(n.nome) || 0, "nota", "notas")}` : "";
       const nome = estreito && n.nome.length > 16 ? n.nome.slice(0, 15) + "…" : n.nome;
       const duasLinhas = n.h >= 26 || ultima;
       n.rotulo = { tx, cy, alt: duasLinhas ? 32 : 17, html: (y) => `<text class="sk-rotulo" x="${tx}" y="${duasLinhas ? y - 2 : y + 4}">
@@ -328,7 +398,7 @@
       rotulos += rs.map((r) => r.html(r.y)).join("");
     });
 
-    const cabecalho = ["Loja emissora", "Grupo de produto", "Filial de destino"]
+    const cabecalho = MODOS[estado.aba].textos.colunas
       .map((t, c) => `<text class="sk-coluna" x="${xs[c]}" y="12">${t}</text>`).join("");
 
     caixa.innerHTML = `<svg viewBox="0 0 ${L} ${altura}" height="${altura}" aria-hidden="true">
@@ -368,7 +438,7 @@
       const n = nosPorId.get(el.dataset.n);
       el.addEventListener("mouseenter", () => { const c = caminho(n); marcarFoco(c.ls, c.ns); });
       el.addEventListener("mousemove", (e) => {
-        const notas = n.coluna === 0 ? v.notasPorOrigem.get(n.nome) : n.coluna === 2 ? v.filiais.find((f) => f.nome === n.nome)?.notas : null;
+        const notas = n.coluna !== 1 ? v.notasPorNo[n.coluna].get(n.nome) || 0 : null;
         mostrarDica(e, `<h3>${esc(n.nome)}</h3><dl><dt>Valor</dt><dd>${moeda.format(n.valor)}</dd>
           <dt>Participação</dt><dd>${parte(n.valor)}</dd>${notas != null ? `<dt>Notas</dt><dd>${inteiro.format(notas)}</dd>
           <dt>Média por nota</dt><dd>${moeda.format(n.valor / (notas || 1))}</dd>` : ""}</dl>`);
@@ -379,16 +449,19 @@
 
     // com uma filial escolhida, o caminho dela fica aceso
     function focoFilial() {
-      const d = estado.filial && nosPorId.get(`2|${estado.filial}`);
+      const d = estado.filial && nosPorId.get(`${colunaFilial()}|${estado.filial}`);
       if (d) { const c = caminho(d); marcarFoco(c.ls, c.ns); }
     }
     focoFilial();
   }
 
-  // clique: loja emissora → filtro de loja; grupo → filtro de grupo; filial → filtro de filial
+  // coluna do Sankey onde fica a filial parceira: destino (2) nas saídas, origem (0) nas entradas
+  const colunaFilial = () => (MODOS[estado.aba].lojaEh === "origem" ? 2 : 0);
+
+  // clique: loja do banco → filtro de loja; grupo → filtro de grupo; filial parceira → filtro de filial
   function filtrarPeloNo(n) {
     esconderDica();
-    if (n.coluna === 0) {
+    if (n.coluna !== 1 && n.coluna !== colunaFilial()) {
       const opcao = [...$("f-loja").options].find((o) => o.textContent === n.nome);
       if (opcao) $("f-loja").value = $("f-loja").value === opcao.value ? "" : opcao.value;
     } else if (n.coluna === 1) {
@@ -411,7 +484,7 @@
 
   function desenharChip() {
     $("chip-filial").innerHTML = estado.filial
-      ? `<button type="button" class="chip" title="Limpar filtro de filial">Destino: ${esc(estado.filial)} <b aria-hidden="true">×</b></button>` : "";
+      ? `<button type="button" class="chip" title="Limpar filtro de filial">${MODOS[estado.aba].textos.filialChip}: ${esc(estado.filial)} <b aria-hidden="true">×</b></button>` : "";
     const chip = $("chip-filial").firstElementChild;
     if (chip) chip.addEventListener("click", () => { estado.filial = ""; desenhar(); });
   }
@@ -451,6 +524,13 @@
 
   const qtdeTexto = (p) => [...p.unidades].map(([u, q]) => `${decimal.format(q)}${u ? " " + esc(u) : ""}`).join(" + ");
 
+  // quantidade total por unidade (não dá para somar KG com UN), da unidade mais usada para a menos
+  function somarUnidades(lista) {
+    const soma = new Map();
+    lista.forEach((p) => p.unidades.forEach((q, u) => soma.set(u, (soma.get(u) || 0) + q)));
+    return { unidades: new Map([...soma].sort((a, b) => b[1] - a[1])) };
+  }
+
   function desenharProdutos(produtos) {
     const busca = norm($("prod-busca").value);
     const lista = ordenar(produtos.filter((p) => !busca || norm(`${p.codigo} ${p.descricao}`).includes(busca)), "produtos");
@@ -465,7 +545,8 @@
           <td class="num">${qtdeTexto(p)}</td>
           <td class="num">${moeda.format(p.valor)}</td></tr>`).join("")
       : `<tr><td colspan="4" class="vazio">Nenhum produto.</td></tr>`;
-    rodape("t-produtos", lista.length ? `<td colspan="3">Total</td><td class="num">${moeda.format(total)}</td>` : "");
+    rodape("t-produtos", lista.length
+      ? `<td colspan="2">Total</td><td class="num">${qtdeTexto(somarUnidades(lista))}</td><td class="num">${moeda.format(total)}</td>` : "");
   }
 
   function desenharNotas(notas) {
@@ -481,7 +562,7 @@
       ? lista.map((n) => `<tr>
           <td class="cod">${esc(n.nf)}</td>
           <td>${dataBR(n.data)}</td>
-          <td>${esc(n.origem)} → ${esc(n.destino)}<span class="sub">CFOP ${esc(n.cfop)}</span></td>
+          <td>${esc(n.origem)} → ${esc(n.destino)}<span class="sub">CFOP ${esc(n.cfop)}${n.emissao ? ` · emitida em ${dataBR(n.emissao)}` : ""}</span></td>
           <td class="num">${moeda.format(n.valor)}</td></tr>`).join("")
       : `<tr><td colspan="4" class="vazio">Nenhuma nota.</td></tr>`;
     rodape("t-notas", lista.length ? `<td colspan="3">Total</td><td class="num">${moeda.format(total)}</td>` : "");
@@ -509,13 +590,15 @@
         ordenar(v.produtos.filter((p) => !busca || norm(`${p.codigo} ${p.descricao}`).includes(busca)), "produtos")
           .map((p) => [p.codigo, p.descricao, p.grupo, String(p.qtde).replace(".", ","), [...p.unidades.keys()].join("/"), n2(p.valor)]));
     } else {
-      linhas = [["NF", "Emissão", "Origem", "Destino", "CFOP", "Valor"]].concat(
-        (estado.notasVisiveis || []).map((n) => [n.nf, dataBR(n.data), n.origem, n.destino, n.cfop, n2(n.valor)]));
+      const entradas = estado.aba === "entradas";
+      linhas = [["NF", entradas ? "Entrada" : "Emissão", ...(entradas ? ["Emissão"] : []), "Origem", "Destino", "CFOP", "Valor"]].concat(
+        (estado.notasVisiveis || []).map((n) => [n.nf, dataBR(n.data), ...(entradas ? [dataBR(n.emissao)] : []),
+          n.origem, n.destino, n.cfop, n2(n.valor)]));
     }
     const csv = "﻿" + linhas.map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `transferencias_${qual}_${$("f-ano").value}-${String($("f-mes").value).padStart(2, "0")}.csv`;
+    a.download = `transferencias_${estado.aba}_${qual}_${$("f-ano").value}-${String($("f-mes").value).padStart(2, "0")}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -529,6 +612,13 @@
     $("f-loja").addEventListener("change", desenhar);
     $("f-grupo").addEventListener("change", desenhar);
     $("atualizar").addEventListener("click", () => buscar(true));
+    document.querySelectorAll(".aba").forEach((b) => b.addEventListener("click", () => trocarAba(b.dataset.aba)));
+    $("aba-saidas").parentElement.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const outra = estado.aba === "saidas" ? "entradas" : "saidas";
+      trocarAba(outra);
+      $(`aba-${outra}`).focus();
+    });
     $("prod-busca").addEventListener("input", () => estado.visao && desenharProdutos(estado.visao.produtos));
     $("nf-busca").addEventListener("input", () => estado.visao && desenharNotas(estado.visao.notas));
     document.querySelectorAll("[data-csv]").forEach((b) => b.addEventListener("click", () => baixarCsv(b.dataset.csv)));
@@ -548,6 +638,14 @@
       raiz.dataset.theme = escuro ? "light" : "dark";
       try { localStorage.setItem("tema", raiz.dataset.theme); } catch (e) { /* sem armazenamento: vale só nesta visita */ }
     });
+  }
+
+  function trocarAba(aba) {
+    if (aba === estado.aba || !MODOS[aba]) return;
+    estado.aba = aba;
+    estado.filial = ""; // as filiais parceiras mudam de lado
+    if (estado.req) { estado.req.abort(); estado.req = null; carregando(false); }
+    buscar();
   }
 
   montarFiltros();

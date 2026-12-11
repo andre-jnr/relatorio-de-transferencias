@@ -23,10 +23,15 @@
       </button>
     </header>
 
+    <nav class="abas" role="tablist" aria-label="Sentido das transferências">
+      <button type="button" role="tab" class="aba" id="aba-saidas" data-aba="saidas" aria-selected="true">Saídas <small>notas emitidas</small></button>
+      <button type="button" role="tab" class="aba" id="aba-entradas" data-aba="entradas" aria-selected="false">Entradas <small>notas recebidas</small></button>
+    </nav>
+
     <section class="filtros" aria-label="Filtros">
       <label class="campo"><span>Mês</span><select id="f-mes"></select></label>
       <label class="campo"><span>Ano</span><select id="f-ano"></select></label>
-      <label class="campo"><span>Loja emissora</span><select id="f-loja"><option value="">Todas</option></select></label>
+      <label class="campo"><span id="l-loja">Loja emissora</span><select id="f-loja"><option value="">Todas</option></select></label>
       <label class="campo largo"><span>Grupo</span><select id="f-grupo"><option value="">Todos os grupos</option></select></label>
       <button class="botao" id="atualizar" type="button" title="Buscar de novo no banco">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
@@ -37,17 +42,17 @@
     <div id="avisos"></div>
 
     <section class="kpis" id="kpis" aria-live="polite">
-      <article class="kpi destaque"><span>Total transferido</span><strong id="k-total">—</strong><small id="k-total-sub">&nbsp;</small></article>
-      <article class="kpi"><span>Notas emitidas</span><strong id="k-notas">—</strong><small id="k-notas-sub">&nbsp;</small></article>
-      <article class="kpi"><span>Filiais de destino</span><strong id="k-filiais">—</strong><small id="k-filiais-sub">&nbsp;</small></article>
-      <article class="kpi"><span>Produtos transferidos</span><strong id="k-produtos">—</strong><small id="k-produtos-sub">&nbsp;</small></article>
+      <article class="kpi destaque"><span id="kl-total">Total transferido</span><strong id="k-total">—</strong><small id="k-total-sub">&nbsp;</small></article>
+      <article class="kpi"><span id="kl-notas">Notas emitidas</span><strong id="k-notas">—</strong><small id="k-notas-sub">&nbsp;</small></article>
+      <article class="kpi"><span id="kl-filiais">Filiais de destino</span><strong id="k-filiais">—</strong><small id="k-filiais-sub">&nbsp;</small></article>
+      <article class="kpi"><span id="kl-produtos">Produtos transferidos</span><strong id="k-produtos">—</strong><small id="k-produtos-sub">&nbsp;</small></article>
     </section>
 
     <section class="cartao">
       <div class="cartao-topo">
         <div>
           <h2>Fluxo das transferências</h2>
-          <p class="ajuda">Loja emissora → grupo de produto → filial de destino. Clique numa loja, grupo ou filial para filtrar.</p>
+          <p class="ajuda" id="sankey-ajuda">Loja emissora → grupo de produto → filial de destino. Clique numa loja, grupo ou filial para filtrar.</p>
         </div>
         <div id="chip-filial"></div>
       </div>
@@ -58,7 +63,7 @@
       <section class="cartao">
         <div class="cartao-topo">
           <div>
-            <h2>Produtos transferidos</h2>
+            <h2 id="prod-titulo">Produtos transferidos</h2>
             <p class="ajuda" id="prod-resumo">&nbsp;</p>
           </div>
           <div class="acoes">
@@ -82,7 +87,7 @@
       <section class="cartao">
         <div class="cartao-topo">
           <div>
-            <h2>Notas emitidas</h2>
+            <h2 id="nf-titulo">Notas emitidas</h2>
             <p class="ajuda" id="nf-resumo">&nbsp;</p>
           </div>
           <div class="acoes">
@@ -94,7 +99,7 @@
           <table id="t-notas">
             <thead><tr>
               <th data-ord="nf">NF</th>
-              <th data-ord="data">Emissão</th>
+              <th data-ord="data" id="nf-col-data">Emissão</th>
               <th data-ord="rota">Origem → Destino</th>
               <th data-ord="valor" class="num">Valor</th>
             </tr></thead>
@@ -104,7 +109,7 @@
       </section>
     </div>
 
-    <footer class="rodape">NF-e autorizadas com CFOP 5.152, 5.409, 5.552 e 5.557. Com um grupo escolhido, os valores mostram só os itens desse grupo.</footer>
+    <footer class="rodape" id="rodape">&nbsp;</footer>
   </div>
 
   <div class="dica" id="dica" role="tooltip" hidden></div>

@@ -109,6 +109,24 @@ h2 { margin: 0; font-size: 15px; font-weight: 620; letter-spacing: -.005em; }
 .icone:hover { color: var(--text); }
 .icone:active { transform: scale(.96); }
 
+/* ---------- abas (saídas / entradas) ---------- */
+.abas {
+  display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 12px; border-radius: 14px;
+  background: var(--surface-3); border: 1px solid var(--border);
+}
+.aba {
+  display: inline-flex; align-items: baseline; gap: 6px; height: 36px; padding: 0 16px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--text-2);
+  font-weight: 600; cursor: pointer;
+  transition: background-color .16s, color .16s, box-shadow .16s, transform .16s var(--ease-out);
+}
+.aba small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.aba:hover { color: var(--text); }
+.aba:active { transform: scale(.97); }
+.aba[aria-selected="true"] { background: var(--surface); color: var(--serie-forte); box-shadow: var(--shadow); }
+.aba:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--serie-suave); }
+@media (max-width: 520px) { .aba small { display: none; } }
+
 /* ---------- filtros ---------- */
 .filtros {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;

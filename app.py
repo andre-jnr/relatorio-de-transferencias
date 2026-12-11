@@ -94,16 +94,27 @@ def api_lojas():
 
 @app.get("/api/transferencias")
 def api_transferencias():
+    """Saídas: NFs de transferência emitidas por cada loja no mês."""
+    return _por_loja("saidas", relatorio.transferencias)
+
+
+@app.get("/api/entradas")
+def api_entradas():
+    """Entradas: notas de transferência recebidas (entrada de nota) por cada loja no mês."""
+    return _por_loja("entradas", relatorio.entradas)
+
+
+def _por_loja(tipo, gerar):
     ano, mes = _ano_mes()
     atualizar = request.args.get("atualizar") == "1"
 
     def da_loja(u):
         try:
-            return _em_cache((u["slug"], ano, mes), lambda: relatorio.transferencias(u, ano, mes), atualizar)
+            return _em_cache((tipo, u["slug"], ano, mes), lambda: gerar(u, ano, mes), atualizar)
         except ErroBanco as e:
             return {"loja": u["slug"], "nome": u["nome"], "erro": str(e)}
         except Exception:  # noqa: BLE001
-            log.exception("Falha ao montar as transferências de %s", u["slug"])
+            log.exception("Falha ao montar as %s de %s", tipo, u["slug"])
             return {"loja": u["slug"], "nome": u["nome"], "erro": "erro inesperado (veja o log)"}
 
     lojas = list(_lojas_pool.map(da_loja, LOJAS))

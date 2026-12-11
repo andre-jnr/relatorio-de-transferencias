@@ -75,3 +75,73 @@ def transferencias(u, ano, mes):
         "valor": round(num(i["Valor"]), 2),
     } for i in r["itens"]]
     return {"loja": u["slug"], "nome": u["nome"], "notas": notas, "itens": itens}
+
+
+# ------------------------------------------------------------------
+# Entradas: notas de transferência recebidas pela loja (Entrada_Produto)
+# ------------------------------------------------------------------
+# Transferência recebida = nota de entrada cuja NF-e foi emitida por um CNPJ da empresa
+# (a raiz do CNPJ, 8 primeiros dígitos, vem das filiais em unidades.json). Data = Data_Entrada.
+_RAIZES = sorted({c[:8] for c in FILIAIS})
+
+_FILTRO_ENTRADA = f"""
+    e.Data_Entrada >= ? AND e.Data_Entrada < ?
+    AND SUBSTRING(e.Chave_NFE, 7, 8) IN ({",".join("'" + r + "'" for r in _RAIZES)})
+"""
+
+SQL_ENTRADAS_NOTAS = f"""
+SELECT e.Chave, e.Nota_Fiscal, e.Data_Entrada, e.Data_Emissao, SUBSTRING(e.Chave_NFE, 7, 14) AS CNPJ,
+       e.Nome_Fornecedor, e.CFOP_Nota_Entrada, e.Valor_Nota
+FROM Entrada_Produto e
+WHERE {_FILTRO_ENTRADA}
+"""
+
+# a unidade do item é um código numérico: a sigla vem do cadastro do produto
+SQL_ENTRADAS_ITENS = f"""
+SELECT i.Chave AS NF, i.Codigo_Produto AS Produto, MAX(p.Nome) AS Descricao, MAX(p.Unidade) AS Unidade,
+       MAX(g.Descricao) AS Grupo, SUM(i.Quantidade) AS Qtde, SUM(i.Valor_Total) AS Valor
+FROM Entrada_Produto e
+JOIN Entrada_Produto_Itens i ON i.Chave = e.Chave
+LEFT JOIN Produto p ON p.Codigo = i.Codigo_Produto
+LEFT JOIN Grupo_Produto g ON g.Codigo = p.Grupo
+WHERE {_FILTRO_ENTRADA}
+GROUP BY i.Chave, i.Codigo_Produto
+"""
+
+
+def _cfop(c):
+    c = re.sub(r"\D", "", str(c or ""))
+    return f"{c[0]}.{c[1:]}" if len(c) == 4 else c
+
+
+def _dia(d):
+    return d.date().isoformat() if d else ""
+
+
+def entradas(u, ano, mes):
+    """Notas de transferência recebidas pela loja u no mês (data de entrada), no formato do navegador."""
+    params = _periodo(ano, mes)
+    timeout = u.get("timeout", 30)
+    r = consultar_varios({
+        "notas": (u, SQL_ENTRADAS_NOTAS, params, timeout),
+        "itens": (u, SQL_ENTRADAS_ITENS, params, timeout),
+    })
+    notas = [{
+        "id": n["Chave"],
+        "nf": (n["Nota_Fiscal"] or "").strip().lstrip("0"),
+        "data": _dia(n["Data_Entrada"]),
+        "emissao": _dia(n["Data_Emissao"]),
+        "origem": destino(n["CNPJ"], n["Nome_Fornecedor"]),
+        "cfop": _cfop(n["CFOP_Nota_Entrada"]),
+        "valor": round(num(n["Valor_Nota"]), 2),
+    } for n in r["notas"]]
+    itens = [{
+        "nota": i["NF"],
+        "codigo": i["Produto"],
+        "descricao": (i["Descricao"] or "").strip(),
+        "unidade": (i["Unidade"] or "").strip().upper(),
+        "grupo": (i["Grupo"] or "SEM GRUPO").strip().upper(),
+        "qtde": round(num(i["Qtde"]), 3),
+        "valor": round(num(i["Valor"]), 2),
+    } for i in r["itens"]]
+    return {"loja": u["slug"], "nome": u["nome"], "notas": notas, "itens": itens}
