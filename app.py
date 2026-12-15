@@ -125,6 +125,10 @@ def _por_loja(tipo, gerar):
 def _sem_cache_no_navegador(resp):
     if request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
+    else:
+        # página e assets: o navegador sempre pergunta se mudou (responde 304 se não mudou).
+        # Sem isso, depois de uma atualização ele continuava mostrando a versão antiga.
+        resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 
